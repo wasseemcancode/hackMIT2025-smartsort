@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import os
@@ -26,7 +26,7 @@ app = FastAPI(
 # Enhanced CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001", "http://127.0.0.1:3001", "http://localhost:3002", "http://127.0.0.1:3002"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -328,6 +328,86 @@ async def process_voice_command(request: Dict[str, str]):
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/process-audio")
+async def process_audio(audio_file: UploadFile = File(...)):
+    """Process uploaded audio file and return voice command response"""
+    print(f"Received audio file: {audio_file.filename}, content_type: {audio_file.content_type}")
+    
+    # More flexible file type checking
+    if not (audio_file.filename.endswith(('.wav', '.mp3', '.m4a', '.webm')) or 
+            audio_file.content_type in ['audio/webm', 'audio/wav', 'audio/mp3', 'audio/mpeg']):
+        raise HTTPException(status_code=400, detail=f"Unsupported audio format: {audio_file.filename}")
+    
+    temp_file_path = None
+    try:
+        # Save uploaded audio to temporary file
+        suffix = '.webm' if audio_file.content_type == 'audio/webm' else os.path.splitext(audio_file.filename or 'audio.webm')[1]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
+            content = await audio_file.read()
+            temp_file.write(content)
+            temp_file_path = temp_file.name
+        
+        print(f"Saved audio to: {temp_file_path}, size: {len(content)} bytes")
+        
+        # Check if file has content
+        if len(content) == 0:
+            raise Exception("Audio file is empty")
+        
+        # Transcribe audio using OpenAI Whisper
+        from openai import OpenAI
+        client = OpenAI()
+        
+        print("Sending to OpenAI Whisper...")
+        with open(temp_file_path, "rb") as audio:
+            transcript = client.audio.transcriptions.create(
+                model="whisper-1",
+                file=audio
+            )
+        
+        print(f"Transcription: {transcript.text}")
+        
+        # Clean up temporary file
+        os.unlink(temp_file_path)
+        temp_file_path = None
+        
+        # Process the transcribed command
+        command_text = transcript.text
+        if not command_text.strip():
+            return {
+                "action": "no_speech",
+                "message": "No speech detected. Please try speaking more clearly.",
+                "transcription": ""
+            }
+        
+        response = voice_handler.process_command(command_text, advanced_analyzer)
+        
+        # Add transcription to response
+        response["transcription"] = command_text
+        
+        return response
+        
+    except Exception as e:
+        print(f"Error processing audio: {str(e)}")
+        # Clean up temp file if it exists
+        if temp_file_path and os.path.exists(temp_file_path):
+            os.unlink(temp_file_path)
+        raise HTTPException(status_code=500, detail=f"Audio processing failed: {str(e)}")
+
+@app.post("/test-audio-upload")
+async def test_audio_upload(audio_file: UploadFile = File(...)):
+    """Test endpoint to verify audio upload works"""
+    try:
+        content = await audio_file.read()
+        return {
+            "success": True,
+            "filename": audio_file.filename,
+            "content_type": audio_file.content_type,
+            "size": len(content),
+            "message": "Audio upload successful"
+        }
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 @app.get("/demo/create")
 async def create_demo():

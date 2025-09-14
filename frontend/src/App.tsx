@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import './App.css';
+import VoiceRecorder from './VoiceRecorder';
+import TestAudio from './TestAudio';
 
 function App() {
   const [directoryPath, setDirectoryPath] = useState('');
   const [results, setResults] = useState<any>(null);
   const [voiceCommand, setVoiceCommand] = useState('');
   const [response, setResponse] = useState('');
+  const [voiceResult, setVoiceResult] = useState<any>(null);
 
   const createDemo = async () => {
     const res = await fetch('http://localhost:8000/demo/create');
@@ -31,7 +34,20 @@ function App() {
       body: JSON.stringify({ text: voiceCommand })
     });
     const data = await res.json();
-    setResponse(data.response);
+    setResponse(data.message || data.response);
+  };
+
+  const handleVoiceResult = (result: any) => {
+    setVoiceResult(result);
+    setResponse(result.message || 'Voice command processed');
+    
+    // If it's an analyze command, update the directory path and results
+    if (result.action === 'sort' && result.result) {
+      // Refresh results after sorting
+      if (directoryPath) {
+        analyzeFiles();
+      }
+    }
   };
 
   return (
@@ -59,6 +75,9 @@ function App() {
         </div>
       )}
       
+      <TestAudio />
+      <VoiceRecorder onTranscription={handleVoiceResult} />
+      
       <div>
         <input
           value={voiceCommand}
@@ -68,6 +87,21 @@ function App() {
         />
         <button onClick={sendVoiceCommand}>Send Voice Command</button>
       </div>
+      
+      {voiceResult && (
+        <div style={{ background: '#e8f5e8', padding: '15px', margin: '10px', borderRadius: '5px' }}>
+          <h4>🎤 Voice Command Result:</h4>
+          <p><strong>You said:</strong> "{voiceResult.transcription}"</p>
+          <p><strong>Action:</strong> {voiceResult.action}</p>
+          <p><strong>Response:</strong> {voiceResult.message}</p>
+          {voiceResult.files && (
+            <p><strong>Files found:</strong> {voiceResult.files.length}</p>
+          )}
+          {voiceResult.duplicates && (
+            <p><strong>Duplicate groups:</strong> {voiceResult.duplicates.length}</p>
+          )}
+        </div>
+      )}
       
       {response && <p style={{ background: '#e0e0e0', padding: '10px' }}>{response}</p>}
     </div>
